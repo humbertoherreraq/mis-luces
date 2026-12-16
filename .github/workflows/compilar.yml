@@ -1,0 +1,51 @@
+name: Compilar Mis Luces
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  compilar:
+    if: github.ref_type == 'branch'
+    runs-on: macos-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Traer los archivos
+        run: |
+          gh repo clone "$GITHUB_REPOSITORY" codigo
+          cd codigo
+          git checkout --quiet "$GITHUB_SHA"
+
+      - name: Compilar la app
+        working-directory: codigo
+        run: |
+          set -euo pipefail
+          FUENTE="$(dirname "$(find . -name main.m -not -path './.git/*' | head -n 1)")"
+          APP="$RUNNER_TEMP/Payload/MisLuces.app"
+          mkdir -p "$APP"
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=15.0 \
+            -fobjc-arc -O2 -Wall \
+            -framework Foundation -framework UIKit -framework WebKit -framework CoreBluetooth \
+            "$FUENTE/main.m" -o "$APP/MisLuces"
+          cp "$FUENTE/Info.plist" "$APP/Info.plist"
+          plutil -replace CFBundleVersion -string "$GITHUB_RUN_NUMBER" "$APP/Info.plist"
+          plutil -convert binary1 "$APP/Info.plist"
+          cp "$FUENTE"/icons/*.png "$APP/"
+          cp -R "$FUENTE/www" "$APP/www"
+          printf 'APPL????' > "$APP/PkgInfo"
+          codesign --force --sign - "$APP"
+          cd "$RUNNER_TEMP"
+          zip -qry MisLuces.ipa Payload
+          ls -lh MisLuces.ipa
+
+      - name: Publicar el archivo para instalar
+        run: |
+          gh release create "v1.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" "$RUNNER_TEMP/MisLuces.ipa" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Mis Luces 1.$GITHUB_RUN_NUMBER" \
+            --notes "Descarga MisLuces.ipa e instalalo con Sideloadly."
